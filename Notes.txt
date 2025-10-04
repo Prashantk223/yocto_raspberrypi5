@@ -1,0 +1,184 @@
+connect rpi to ethernet using ethernet cable and router will assign it first ip using DHCP.
+
+Now disconect the ethernet cable. Check the ip address of rpi using serial communication. Remove serial communication.
+
+login using ssh on laptop terminal- ssh root@<rpi ip address>
+
+
+Enable virtualization and run docker container on rpi
+HW - rpi, bit pro, usd card, n/w cable
+
+
+meta-virtualization layer in yocto:
+meta-virtualization layer depends on several sub-layers coming from meta-openembedded
+
+Needed layers 
+1. meta-openembedded
+      /home/prashant/yocto/rasberrypi5/poky-rpi/meta-openembedded/meta-oe \
+  /home/prashant/yocto/rasberrypi5/poky-rpi/meta-openembedded/meta-python \
+  /home/prashant/yocto/rasberrypi5/poky-rpi/meta-openembedded/meta-networking \
+
+2. git clone -b scarthgap git://git.yoctoproject.org/meta-virtualization
+
+
+    Enable virtualization and install Docker to the image by adding the following two lines to end of conf/local.conf:
+
+
+DISTRO_FEATURES:append = “ virtualiztion”
+IMAGE_INSTALL:append = “ docker-moby”
+
+    Build the image:
+
+
+bitbake core-image-base
+
+    Flash core-image-base on a microSD card and boot it on Raspberry Pi 5 as shown in the video
+
+
+    Run hello-world Docker image
+
+
+docker run -it hello-world
+
+    Run WordPress Docker image and expose port 80:
+
+
+docker run -it --expose 80 -p 80:80 wordpress
+
+
+screen application on terminal is used to communicate with rpi over serial com to see early boot messages. check the ip address. Terminate the serial com.
+logged using ssh.
+Since we have added a new os,ssh finger print has changed. remove old fingerprint and add new one and confirm new one while logginh in via ssh.
+
+when u try to login it will show message offending rsa key. It will aslo show how to remove it.
+
+run docker now -docker run -it --expose 80 -p 80:80 wordpress
+docker will download wordpress via n/w cable.
+
+Now any computer in ur LAN including my laptop i can type rpi ip address and enter the word press web page and configure the wordpress
+
+
+#############
+use open source bootloader
+-till now we used proprietary BL of rpi. Lets switch to open source U-boot BL.
+rpi provides debian based os with custom BL. This is proprietary BL which they have developed for booting older SBCs. We dont have access to their proprietary BL
+We cant fix bugs or add new features. Therefore lets use U-Boot. Open source BL.
+
+rasberrypi5 support was added in u-boot  v2024.4. Yocto project LTS release scarthgap from april 2024 by default provides v2024.1
+
+
+CUrrent yocto version ypu can get from cmd git describe --tags
+current  yocto is scarthgap - yocto-5.0.12-74-geae801c832 
+When was this version release du can get from yocto website.
+
+Ypu can get which current u-boot version is being used by cmd - bitbake -e u-boot | grep ^FILE=
+curren u-boot - /home/prashant/yocto/rasberrypi5/poky-rpi/meta/recipes-bsp/u-boot/u-boot_2024.01.bb
+
+
+Therefore we need to add u-boot v2024.4 to yocto.
+
+how can i know if u-boot v2024.4 ahs raspberrypi5 support
+1. clone u-boot2. 
+2. checkout that specific verison of u-boot.
+3. cmd - ls configs/ | grep rpi
+If it shows - rpi5_defconfig then it is added
+
+As scarthgap comes with older version of u-boot which does not support rpi5, solution is to add another layer right version of u-boot. 
+We need meta-oe layer meta-lts-mixins and branch scarthgap/u-boot
+1. Download u-boot - git clone -b scarthgap/u-boot git://git.yoctoproject.org/meta-lts-mixins
+2. Initialize the build environment:source oe-init-build-env
+3. Add layers to bblayers.conf:bitbake-layers add-layer ../meta-lts-mixins
+4. Switch to U-Boot by adding the following line to end of conf/local.conf:RPI_USE_U_BOOT = "1"
+5. Build the image: - bitbake core-image-base. propietary BL laods u-bot which loads the kernel
+How to set env variables 
+6. While booting press any key in boot to interrupt the boot. 
+7. set env test 1 
+8. savenev - this saves env on FAT partition of u-sd card
+
+
+
+##########################
+fw-utils (sometimes called fw_printenv/fw_setenv) is a userspace utility that lets you read and modify U-Boot environment variables from Linux.
+
+Background
+In an embedded Linux system, U-Boot is a common bootloader.
+U-Boot maintains a small block of environment variables (like bootcmd, bootargs, ethaddr, etc.) in non-volatile storage (NAND, NOR, SPI flash, or eMMC).
+These variables define how the board boots (kernel location, arguments, networking setup, etc.).
+The package provides two main commands:
+a. fw_printenv → reads (prints) U-Boot environment variables.
+b. fw_setenv → sets (updates) U-Boot environment variables.
+Configuration:
+fw-utils needs a config file (usually /etc/fw_env.config) telling it where in flash the U-Boot env is stored and its size
+This file contains the address of uboot.env file on boot FAT partititon.
+
+1. Modifying U-Boot Environment in Linux with fw_setenv
+    Initialize the build environment:
+2. source oe-init-build-env
+    Add the following line to conf/local.conf:
+3. IMAGE_INSTALL:append = " u-boot-fw_utils u-boot-env"
+    Build the image:
+4. bitbake core-image-base
+    Flash core-image-base on a microSD card and boot the Raspberry Pi 5 with it
+    Quickly press any key to interrupt U-Boot when prompted and in the U-Boot shell enter the following command to list available variables:
+5. printenv
+    Create a new U-Boot environment variable:
+6. set env hello world
+    Carry on and boot the Linux distribution by executing (optionally you can execute saveenv although it is not needed
+7. boot
+8. Login as root and execute the following command to list all U-Boot environment variables from Linux user space:
+    fw_printenv hello
+9. From Linux user space change the value of U-Boot env variable hello to world2 it also saves env to FAT partition of u-sd card
+    fw_setenv hello world2
+10. From Linux user space create a new U-Boot env variable foo:
+    fw_setenv foo bar
+11. Reboot the Raspberry Pi 5, again interrupt U-Boot and check the value of U-Boot env variables hello and foo using fw_printenv.
+
+
+########################
+Runtime package management
+
+In embedded Linux (and Linux in general), runtime package management refers to the ability to install, 
+update, or remove software packages on a running target system, instead of having to rebuild the entire image.
+In detail
+When you build an image with Yocto, Buildroot, or similar, 
+you normally produce a complete root filesystem (rootfs) that already contains all the software. 
+This is a fixed image: once flashed, you can’t easily change what’s inside unless you rebuild and reflash.
+Runtime package management adds a package manager (like apt, dnf, opkg, or rpm) into the rootfs, 
+so the device can fetch and install new software while it is running.
+
+OpenEmbedded/Yocto → opkg, dnf, or rpm (depending on your configuration)
+
+example. nano text editor is included in rootfs image and rfs is flashed to sd card. But i want naso text editor. compile the editor. generate the package index. it will be present in build/tmp/deploy/deb.
+Now start a web server onlaptop. Download the nano package from laptop to rpi using apt install nano command in rpi
+1. Initialize the build environment:
+source oe-init-build-env
+
+2. Add the following line to conf/local.conf to enabled runtime package management and switch to deb packages:
+PACKAGE_CLASSES = "package_deb"
+EXTRA_IMAGE_FEATURES += "package-management"
+
+3. Build the image:
+bitbake core-image-base
+
+4. Flash core-image-base on a microSD card and boot it on Raspberry Pi 5
+
+5. On the build PC run the following command to build nano text editor:
+bitbake nano
+6. On the build PC run the following command to update the package index:
+bitbake package-index
+7. On the build PC enter the directory with deb packages and launch HTTP server:
+cd tmp/deploy/deb
+busybox httpd -p 8000 -f -v
+
+8. On the Raspberry Pi 5 create file /etc/apt/sources.list.d/local-repo.list and add the following content:
+deb [trusted=yes] http://IP:8000/all ./
+deb [trusted=yes] http://IP:8000/cortexa76 ./
+deb [trusted=yes] http://IP:8000/raspberrypi5 ./
+
+NOTE: Replace IP with the actual address of the build PC in your local area network, for example 192.168.1.251.
+
+9.  Update the package repositories on the Raspberry Pi 5:
+apt update
+
+10. Install nano from a deb package:
+apt install nano
